@@ -19,6 +19,11 @@ def get_database() -> AsyncIOMotorDatabase:
     return get_mongo_client()[settings.database_name]
 
 
+def close_mongo_client() -> None:
+    if get_mongo_client.cache_info().currsize:
+        get_mongo_client().close()
+
+
 def get_collection_validators() -> dict[str, dict]:
     return {
         "users": {
@@ -86,6 +91,17 @@ def get_collection_validators() -> dict[str, dict]:
                 },
             }
         },
+        "revoked_tokens": {
+            "$jsonSchema": {
+                "bsonType": "object",
+                "required": ["_id", "user_id", "expires_at"],
+                "properties": {
+                    "_id": {"bsonType": "string"},
+                    "user_id": {"bsonType": "objectId"},
+                    "expires_at": {"bsonType": "date"},
+                },
+            }
+        },
     }
 
 
@@ -116,5 +132,6 @@ async def create_database_schema() -> None:
     await database.conversations.create_index([("user_id", 1), ("updated_at", -1)])
     await database.messages.create_index([("conversation_id", 1), ("created_at", 1)])
     await database.messages.create_index("user_id")
+    await database.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
 
 

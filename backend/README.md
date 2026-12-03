@@ -1,7 +1,6 @@
-# AI-Powered Company Document Assistant - Day 4 Backend
+# AI-Powered Company Document Assistant Backend
 
-This repository contains the modular FastAPI foundation for the Day 4 database and API design task.
-Complete document processing and RAG behavior is intentionally not implemented yet.
+Modular FastAPI backend for authentication, document processing, and RAG chat.
 
 ## Setup
 
@@ -11,10 +10,11 @@ py -m venv venv
 .\venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-Copy-Item .env.example .env
 ```
 
-Set the embedding dimension in `.env` to match the selected Sentence Transformers model. Do not start with a guessed value.
+The application reads configuration from the existing `backend\.env` file regardless of the current working directory. Required service credentials and configuration have no localhost or development fallbacks; startup fails if a required setting is missing. Keep `.env` as the only source of runtime configuration.
+
+For scanned PDFs/images, install Tesseract OCR and the system dependencies required by Unstructured. OCR support depends on those tools being available on the host.
 
 ## Run
 
@@ -40,4 +40,12 @@ Qdrant collection:
 import asyncio
 from app.core.vector_database import create_vector_collection
 asyncio.run(create_vector_collection())
+```
+
+Document upload and chat require MongoDB, Qdrant, Gemini configuration, and the dependencies in `requirements.txt`. API tests use in-memory database fakes and mock external services; they do not write to the configured database.
+
+## Test
+
+```powershell
+python -m pytest -q
 ```

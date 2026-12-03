@@ -16,6 +16,13 @@ class DocumentResponse(BaseModel):
     updated_at: datetime
 
 
+class DocumentPage(BaseModel):
+    items: list[DocumentResponse]
+    total: int = Field(ge=0)
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=1)
+
+
 class DocumentStatusResponse(BaseModel):
     id: str
     processing_status: Literal["uploaded", "processing", "completed", "failed"]

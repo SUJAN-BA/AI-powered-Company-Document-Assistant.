@@ -1,26 +1,27 @@
 # System Architecture
 
-## Day 4 foundation
+## Application flow
 
-The FastAPI application is organized into core configuration and infrastructure, Pydantic schemas, MongoDB/Pydantic data models, route modules, service boundaries, authentication dependencies, and utilities.
+FastAPI routers validate requests and authenticated ownership, then delegate work to service modules. MongoDB stores users, document metadata/status, conversations, messages, and revoked JWT IDs. Source files are stored under the configured local upload directory. Qdrant stores embeddings and document chunk payloads.
 
-Day 5 and later will implement:
+## Authentication
 
-1. Registration/login and JWT issuance.
-2. Multipart document storage and metadata.
-3. Unstructured extraction and LangChain chunking.
-4. Sentence Transformers embeddings.
-5. Qdrant writes and owner-filtered retrieval.
-6. Gemini answer generation with source references.
-7. Conversation persistence.
+Passwords are hashed with pwdlib's recommended Argon2 configuration. JWTs include subject, issue/expiry timestamps, and a unique `jti`. Protected endpoints validate signature, configured algorithm, expiry, revocation state, and active MongoDB account. Logout stores the `jti` in a TTL-backed revocation collection.
 
-## Storage boundaries
+## Document processing
 
-- MongoDB stores users, document metadata, conversations, and messages.
-- Local storage holds uploaded files today.
-- Qdrant stores chunk vectors and payload metadata.
-- S3 is an explicit future storage implementation behind the document service, not a Day 4 replacement.
+Uploads are size/type checked and stored with random generated filenames. Unstructured extracts elements and page metadata; LangChain's recursive splitter creates overlapping chunks. Sentence Transformers creates normalized vectors and the model's actual dimension is checked against configuration and Qdrant. MongoDB status is set to `completed` only after extraction and vector storage succeed. Failures are recorded as `failed`.
 
-## Security
+Qdrant payload contains owner, document, citation, chunk, and text fields. Query filters always require the authenticated `user_id`; any requested document IDs are independently checked in MongoDB for ownership.
 
-JWT bearer authentication is required for document and chat APIs. Passwords will use pwdlib Argon2 hashing. MongoDB and Qdrant operations must constrain all reads and writes by `user_id`; document and conversation lookups must additionally verify ownership.
+## Chat and RAG
+
+Conversations and messages are MongoDB records owned by the authenticated user. On a question, the backend validates conversation/document ownership, embeds the query, retrieves relevant Qdrant chunks, and sends only those excerpts plus the question to the configured Gemini model. Empty retrieval returns a fixed no-answer response without calling Gemini. Assistant answers and source references are persisted.
+
+## External service and OCR limits
+
+MongoDB, Qdrant, and Gemini are external runtime dependencies. PDF/image OCR additionally depends on Unstructured's optional parsers and system OCR tooling; unsupported or unavailable processing fails the document rather than marking it complete.
+
+## API contract
+
+Success and error responses use the common `{success, message, data}` envelope. Swagger is generated from FastAPI request/response models, `Path`, `Query`, `File`, and the HTTP Bearer dependency.

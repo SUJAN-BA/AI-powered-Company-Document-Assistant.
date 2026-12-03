@@ -32,6 +32,18 @@ References `users._id` through `user_id`. Index: compound `(user_id, updated_at)
 
 References `conversations._id` and `users._id`. `role` is `user` or `assistant`; `source_references` contains document IDs, filenames, page numbers, and chunk indexes. Index: compound `(conversation_id, created_at)` and `user_id`.
 
+### `revoked_tokens`
+
+Stores JWT `jti` values until token expiry so logout immediately invalidates an access token.
+
+| Field | BSON type | Rules |
+|---|---|---|
+| `_id` | string | JWT ID; unique primary key |
+| `user_id` | ObjectId | User reference |
+| `expires_at` | date | Expiry timestamp |
+
+Indexes: TTL on `expires_at` (`expireAfterSeconds: 0`).
+
 Every protected read and write must verify `user_id == authenticated user`; conversation and message ownership must be enforced through the conversation relationship.
 
 ## Qdrant collection: `company_documents`
