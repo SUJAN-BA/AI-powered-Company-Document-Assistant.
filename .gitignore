@@ -1,11 +1,13 @@
-venv/
-.venv/
-__pycache__/
-*.py[cod]
-.env
-.pytest_cache/
-.coverage
-htmlcov/
-uploads/*
-!uploads/.gitkeep
+# Uploaded documents
+backend/uploads/*
+!backend/uploads/.gitkeep
 
+# Environment and credentials
+.env
+myenv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+.DS_Store
