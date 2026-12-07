@@ -98,6 +98,30 @@ def test_settings_fail_without_existing_env(tmp_path):
         Settings(_env_file=empty_env)
 
 
+def test_frontend_static_serving_and_api_fallback(monkeypatch, tmp_path, api):
+    client, _database = api
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<div id='root'></div>", encoding="utf-8")
+    (tmp_path / "assets" / "app.js").write_text("console.log('built');", encoding="utf-8")
+    monkeypatch.setattr("app.main.FRONTEND_DIST", tmp_path)
+
+    root = client.get("/")
+    assert root.status_code == 200
+    assert "id='root'" in root.text
+
+    nested_route = client.get("/dashboard")
+    assert nested_route.status_code == 200
+    assert "id='root'" in nested_route.text
+
+    asset = client.get("/assets/app.js")
+    assert asset.status_code == 200
+    assert "console.log" in asset.text
+
+    missing_api = client.get("/api/not-a-route")
+    assert missing_api.status_code == 404
+    assert missing_api.json()["success"] is False
+
+
 def test_all_protected_endpoints_reject_missing_bearer(api):
     client, _database = api
     valid_id = "0123456789abcdef01234567"

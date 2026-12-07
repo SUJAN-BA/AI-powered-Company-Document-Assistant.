@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import get_settings
@@ -81,6 +82,8 @@ app.include_router(auth.router)
 app.include_router(documents.router)
 app.include_router(chat.router)
 
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
 
 @app.get(
     "/health",
@@ -90,4 +93,35 @@ app.include_router(chat.router)
 )
 async def health():
     return {"success": True, "message": "Application is healthy.", "data": {"status": "ok"}}
+
+
+@app.get("/api/chat/conversations/", include_in_schema=False)
+async def redirect_conversation_list_trailing_slash(request: Request):
+    return RedirectResponse(
+        str(request.url.replace(path="/api/chat/conversations")),
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+    )
+
+
+@app.get("/{frontend_path:path}", include_in_schema=False)
+async def serve_frontend(frontend_path: str):
+    if frontend_path == "api" or frontend_path.startswith("api/"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="API endpoint not found.",
+        )
+
+    index_file = FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Frontend build not found. Build the frontend before starting the application.",
+        )
+
+    if frontend_path:
+        requested_file = (FRONTEND_DIST / frontend_path).resolve()
+        if FRONTEND_DIST.resolve() in requested_file.parents and requested_file.is_file():
+            return FileResponse(requested_file)
+
+    return FileResponse(index_file)
 

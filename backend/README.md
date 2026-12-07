@@ -15,7 +15,7 @@ An AI-powered document question-answering application using Retrieval-Augmented 
 - Source references
 - Handling questions outside the uploaded document context
 
-## Technology Stack
+<<<<<<< HEAD
 
 | Component | Technology |
 |---|---|
