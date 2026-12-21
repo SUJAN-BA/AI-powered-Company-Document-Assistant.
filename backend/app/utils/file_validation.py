@@ -1,6 +1,7 @@
 ALLOWED_DOCUMENT_EXTENSIONS = {
     ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt",
     ".txt", ".csv", ".md", ".html", ".png", ".jpg", ".jpeg", ".eml",
+    ".bmp", ".gif", ".tif", ".tiff", ".webp",
 }
 
 ALLOWED_MIME_TYPES = {
@@ -18,6 +19,11 @@ ALLOWED_MIME_TYPES = {
     ".png": {"image/png"},
     ".jpg": {"image/jpeg"},
     ".jpeg": {"image/jpeg"},
+    ".bmp": {"image/bmp", "image/x-ms-bmp"},
+    ".gif": {"image/gif"},
+    ".tif": {"image/tiff"},
+    ".tiff": {"image/tiff"},
+    ".webp": {"image/webp"},
     ".eml": {"message/rfc822", "text/plain"},
 }
 

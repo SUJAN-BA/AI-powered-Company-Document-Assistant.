@@ -20,7 +20,7 @@ Conversations and messages are MongoDB records owned by the authenticated user. 
 
 ## External service and OCR limits
 
-MongoDB, Qdrant, and Gemini are external runtime dependencies. PDF/image OCR additionally depends on Unstructured's optional parsers and system OCR tooling; unsupported or unavailable processing fails the document rather than marking it complete.
+MongoDB, Qdrant, and Gemini are external runtime dependencies. Raster image text extraction uses the configured Gemini model; unreadable images are marked failed. Scanned-PDF OCR depends on Unstructured's optional parsers and system OCR tooling.
 
 ## API contract
 

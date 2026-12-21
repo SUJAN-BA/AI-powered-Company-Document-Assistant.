@@ -43,9 +43,9 @@ Use the Swagger **Authorize** button and enter the token value returned by login
 | DELETE | `/api/documents/{document_id}` | Bearer | Path ObjectId | 200 |
 | GET | `/api/documents/{document_id}/status` | Bearer | Path ObjectId | 200 |
 
-Supported extensions: PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, TXT, CSV, MD, HTML, PNG, JPG/JPEG, and EML. The configured maximum upload size is enforced. Unsupported extensions/MIME types return 415, empty files 400, oversized files 413, and extraction failures leave a `failed` metadata record.
+Supported extensions: PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, TXT, CSV, MD, HTML, PNG, JPG/JPEG, BMP, GIF, TIF/TIFF, WEBP, and EML. The configured maximum upload size is enforced. Unsupported extensions/MIME types return 415, empty files 400, oversized files 413, and extraction failures leave a `failed` metadata record.
 
-Upload processing is synchronous: text extraction, chunking, Sentence Transformers embedding, and Qdrant upsert complete before a successful response. MongoDB stores metadata and status; local storage contains the source file. Duplicate original filenames are allowed because stored names are generated uniquely.
+Upload processing is synchronous: image files are decoded and transcribed with the configured Gemini model; extracted text and other document text then use the existing chunking, Sentence Transformers embedding, and Qdrant upsert pipeline before a successful response. Images with no readable text return 422, and OCR service failures return 503 while marking processing as failed. MongoDB stores metadata and status; local storage contains the source file. Duplicate original filenames are allowed because stored names are generated uniquely.
 
 Document listing, reads, status, and deletion are scoped to the authenticated user. Deletion removes that user's Qdrant points, local file, and MongoDB record.
 

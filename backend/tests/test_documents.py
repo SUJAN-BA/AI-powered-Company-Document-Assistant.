@@ -4,14 +4,18 @@ from types import SimpleNamespace
 
 from bson import ObjectId
 from fastapi.testclient import TestClient
+from PIL import Image
+import pytest
 
 from app.core.database import get_database
 from app.main import app
 from app.services import document_service
 from app.services.document_service import DocumentProcessingError
 from app.services import embedding_service
+from app.services import image_ocr_service
 from tests.fakes import FakeDatabase
 from tests.helpers import add_user
+from app.utils.file_validation import validate_document_upload
 
 
 def test_upload_file_parameter_and_validation():
@@ -31,6 +35,243 @@ def test_unstructured_extraction_and_langchain_chunking(tmp_path):
     assert len(chunks) > 1
     assert all(chunk["text"].strip() for chunk in chunks)
     assert "Employee policy details" in " ".join(chunk["text"] for chunk in chunks)
+
+
+def test_image_extensions_and_mime_validation():
+    formats = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "bmp": "image/bmp",
+        "gif": "image/gif",
+        "tif": "image/tiff",
+        "tiff": "image/tiff",
+        "webp": "image/webp",
+    }
+    for extension, mime_type in formats.items():
+        assert validate_document_upload(
+            f"scan.{extension}", mime_type, 100, 1024
+        ) == f".{extension}"
+
+    with pytest.raises(ValueError, match="content type"):
+        validate_document_upload("scan.png", "text/plain", 100, 1024)
+    with pytest.raises(OverflowError, match="maximum upload size"):
+        validate_document_upload("scan.webp", "image/webp", 1025, 1024)
+
+
+def test_image_ocr_text_flows_into_existing_chunker(tmp_path, monkeypatch):
+    source = tmp_path / "scanned-note.png"
+    Image.new("RGB", (20, 20), color="white").save(source)
+    observed = {}
+
+    async def fake_ocr(image_data):
+        observed["image_data"] = image_data
+        return "Invoice total: $125.00"
+
+    monkeypatch.setattr(document_service, "extract_image_text_with_gemini", fake_ocr)
+    chunks = document_service._extract_chunks(str(source))
+
+    assert observed["image_data"].startswith(b"\x89PNG\r\n\x1a\n")
+    assert "Invoice total: $125.00" in " ".join(chunk["text"] for chunk in chunks)
+    assert all(chunk["page_number"] is None for chunk in chunks)
+
+
+@pytest.mark.parametrize(
+    ("extension", "image_format"),
+    [
+        ("jpg", "JPEG"),
+        ("bmp", "BMP"),
+        ("gif", "GIF"),
+        ("tiff", "TIFF"),
+        ("webp", "WEBP"),
+    ],
+)
+def test_common_image_formats_are_normalized_for_ocr(
+    tmp_path, monkeypatch, extension, image_format
+):
+    source = tmp_path / f"scan.{extension}"
+    Image.new("RGB", (20, 20), color="white").save(source, format=image_format)
+    observed = {}
+
+    async def fake_ocr(image_data):
+        observed["png"] = image_data.startswith(b"\x89PNG\r\n\x1a\n")
+        return "Recognized image text"
+
+    monkeypatch.setattr(document_service, "extract_image_text_with_gemini", fake_ocr)
+    chunks = document_service._extract_chunks(str(source))
+
+    assert observed["png"] is True
+    assert "Recognized image text" in " ".join(chunk["text"] for chunk in chunks)
+
+
+def test_unreadable_image_and_empty_ocr_are_reported(tmp_path, monkeypatch):
+    invalid_image = tmp_path / "broken.png"
+    invalid_image.write_bytes(b"not an image")
+    with pytest.raises(DocumentProcessingError, match="could not be read"):
+        document_service._extract_chunks(str(invalid_image))
+
+    valid_image = tmp_path / "blank.png"
+    Image.new("RGB", (20, 20), color="white").save(valid_image)
+
+    async def no_text(_image_data):
+        return ""
+
+    monkeypatch.setattr(document_service, "extract_image_text_with_gemini", no_text)
+    with pytest.raises(DocumentProcessingError, match="No readable text"):
+        document_service._extract_chunks(str(valid_image))
+
+
+def test_gemini_image_ocr_sends_image_and_returns_transcription(monkeypatch):
+    observed = {}
+
+    class Response:
+        is_error = False
+
+        def json(self):
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": "Account number: 12345"}]}}
+                ]
+            }
+
+    class AsyncClient:
+        def __init__(self, timeout):
+            observed["timeout"] = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, params, json):
+            observed.update(url=url, params=params, payload=json)
+            return Response()
+
+    monkeypatch.setattr(
+        image_ocr_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            gemini_api_key="test-key",
+            gemini_api_base_url="https://api.example.test/v1beta/models",
+            gemini_model_name="test-model",
+            gemini_timeout_seconds=15,
+        ),
+    )
+    monkeypatch.setattr(image_ocr_service.httpx, "AsyncClient", AsyncClient)
+    transcription = asyncio.run(
+        image_ocr_service.extract_image_text(b"\x89PNG test image")
+    )
+
+    image_part = observed["payload"]["contents"][0]["parts"][1]["inlineData"]
+    assert transcription == "Account number: 12345"
+    assert observed["url"] == (
+        "https://api.example.test/v1beta/models/test-model:generateContent"
+    )
+    assert image_part["mimeType"] == "image/png"
+    assert image_part["data"]
+
+
+def test_gemini_image_ocr_returns_empty_for_image_without_text(monkeypatch):
+    class Response:
+        is_error = False
+
+        def json(self):
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": image_ocr_service.NO_TEXT_FOUND}]}}
+                ]
+            }
+
+    class AsyncClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, *_args, **_kwargs):
+            return Response()
+
+    monkeypatch.setattr(
+        image_ocr_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            gemini_api_key="test-key",
+            gemini_api_base_url="https://api.example.test/v1beta/models",
+            gemini_model_name="test-model",
+            gemini_timeout_seconds=15,
+        ),
+    )
+    monkeypatch.setattr(image_ocr_service.httpx, "AsyncClient", AsyncClient)
+    assert asyncio.run(image_ocr_service.extract_image_text(b"png")) == ""
+
+
+def test_image_upload_uses_processing_pipeline_and_tracks_ocr_failure(
+    tmp_path, monkeypatch, api
+):
+    client, database = api
+    _user, headers = add_user(database)
+    monkeypatch.setattr(document_service, "_upload_directory", lambda: tmp_path)
+    ocr_result = {"text": "The meeting starts at 10 AM."}
+    stored_chunks = []
+
+    async def fake_ocr(_image_data):
+        return ocr_result["text"]
+
+    async def store_chunks(**kwargs):
+        stored_chunks.extend(kwargs["chunks"])
+
+    async def delete_vectors(*_args):
+        return None
+
+    monkeypatch.setattr(document_service, "extract_image_text_with_gemini", fake_ocr)
+    monkeypatch.setattr(document_service, "_store_chunks", store_chunks)
+    monkeypatch.setattr(document_service, "_delete_document_vectors", delete_vectors)
+
+    def png_bytes():
+        from io import BytesIO
+
+        image = BytesIO()
+        Image.new("RGB", (20, 20), color="white").save(image, format="PNG")
+        return image.getvalue()
+
+    uploaded = client.post(
+        "/api/documents/upload",
+        headers=headers,
+        files={"file": ("meeting.png", png_bytes(), "image/png")},
+    )
+    assert uploaded.status_code == 201
+    assert uploaded.json()["data"]["file_type"] == "png"
+    assert uploaded.json()["data"]["processing_status"] == "completed"
+    assert "The meeting starts at 10 AM." in " ".join(
+        chunk["text"] for chunk in stored_chunks
+    )
+
+    ocr_result["text"] = ""
+    unreadable = client.post(
+        "/api/documents/upload",
+        headers=headers,
+        files={"file": ("blank.png", png_bytes(), "image/png")},
+    )
+    assert unreadable.status_code == 422
+    assert unreadable.json()["message"] == "No readable text was found in the image."
+    assert database.documents.documents[-1]["processing_status"] == "failed"
+
+    async def ocr_unavailable(_image_data):
+        raise RuntimeError("Image text extraction is temporarily unavailable.")
+
+    monkeypatch.setattr(document_service, "extract_image_text_with_gemini", ocr_unavailable)
+    unavailable = client.post(
+        "/api/documents/upload",
+        headers=headers,
+        files={"file": ("service-error.png", png_bytes(), "image/png")},
+    )
+    assert unavailable.status_code == 503
+    assert database.documents.documents[-1]["processing_status"] == "failed"
 
 
 def test_embedding_dimension_is_derived_and_checked(monkeypatch):

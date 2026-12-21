@@ -7,7 +7,7 @@ An AI-powered document question-answering application using Retrieval-Augmented 
 ## Core Features
 
 - User registration and authentication
-- PDF, DOCX and TXT document uploads
+- PDF, DOCX, TXT, and PNG, JPG/JPEG, BMP, GIF, TIFF, and WEBP image uploads
 - Document extraction and cleaning
 - Text chunking and embedding generation
 - Vector similarity search

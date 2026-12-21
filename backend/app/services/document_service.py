@@ -3,9 +3,11 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from io import BytesIO
 
 from bson import ObjectId
 from fastapi import HTTPException, UploadFile, status
+from PIL import Image, ImageOps, UnidentifiedImageError
 from qdrant_client.models import (
     FieldCondition,
     Filter,
@@ -17,6 +19,7 @@ from app.core.config import get_settings
 from app.core.vector_database import create_vector_collection, get_qdrant_client
 from app.schemas.document import DocumentPage, DocumentResponse, DocumentStatusResponse
 from app.services.embedding_service import encode_texts
+from app.services.image_ocr_service import extract_image_text as extract_image_text_with_gemini
 from app.utils.file_validation import validate_document_upload
 
 
@@ -25,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 class DocumentProcessingError(Exception):
     pass
+
+
+IMAGE_EXTENSIONS = {".bmp", ".gif", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 
 
 def _upload_directory() -> Path:
@@ -52,14 +58,34 @@ def _document_response(document: dict) -> DocumentResponse:
 def _extract_chunks(file_path: str) -> list[dict]:
     try:
         from langchain_text_splitters import RecursiveCharacterTextSplitter
-        from unstructured.partition.auto import partition
     except ImportError as exc:
         raise RuntimeError(
             "Document processing dependencies are not installed."
         ) from exc
 
     settings = get_settings()
-    elements = partition(filename=file_path)
+    if Path(file_path).suffix.lower() in IMAGE_EXTENSIONS:
+        try:
+            with Image.open(file_path) as image:
+                image = ImageOps.exif_transpose(image).convert("RGB")
+                image_data = BytesIO()
+                image.save(image_data, format="PNG")
+        except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+            raise DocumentProcessingError("The uploaded image could not be read.") from exc
+
+        text = asyncio.run(extract_image_text_with_gemini(image_data.getvalue()))
+        if not text:
+            raise DocumentProcessingError("No readable text was found in the image.")
+        elements = [{"text": text, "metadata": None}]
+    else:
+        try:
+            from unstructured.partition.auto import partition
+        except ImportError as exc:
+            raise RuntimeError(
+                "Document processing dependencies are not installed."
+            ) from exc
+        elements = partition(filename=file_path)
+
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=settings.chunk_size,
         chunk_overlap=settings.chunk_overlap,
@@ -67,10 +93,14 @@ def _extract_chunks(file_path: str) -> list[dict]:
     )
     chunks = []
     for element in elements:
-        text = str(getattr(element, "text", "") or "").strip()
+        if isinstance(element, dict):
+            text = str(element.get("text") or "").strip()
+            metadata = element.get("metadata")
+        else:
+            text = str(getattr(element, "text", "") or "").strip()
+            metadata = getattr(element, "metadata", None)
         if not text:
             continue
-        metadata = getattr(element, "metadata", None)
         page_number = getattr(metadata, "page_number", None)
         section = getattr(metadata, "section", None)
         for content in splitter.split_text(text):
