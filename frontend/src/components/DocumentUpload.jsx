@@ -27,6 +27,11 @@ const supportedExtensions = [
   "png",
   "jpg",
   "jpeg",
+  "bmp",
+  "gif",
+  "tif",
+  "tiff",
+  "webp",
   "eml",
 ];
 
@@ -156,7 +161,7 @@ export default function DocumentUpload({ onUploadSuccess }) {
 
         <h3>Select a document to upload</h3>
 
-        <p>PDF, DOCX, TXT, CSV, XLSX and more</p>
+        <p>PDF, DOCX, TXT, CSV, PNG, JPG, WEBP and more</p>
 
         <input
           ref={fileInputRef}
